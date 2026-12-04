@@ -104,6 +104,16 @@ sampleFInitialFilterValues <- list(
   "allLengths" = allLengths
 )
 
+filterLookupDf <- sampleFData %>%
+  mutate(SampleYear = year(SampleDate)) %>%
+  group_by(AreaBio, SpConBio, WaterName, StationCode, SurveyID, SampleYear) %>%
+  summarise(
+    min_len = min(Length_mm, na.rm = TRUE),
+    max_len = max(Length_mm, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  collect()
+
 
 ###Same thing for current summaries
 #current summary options for filters
@@ -166,7 +176,7 @@ ui <- bslib::page_navbar(
 
 server <- function(input, output, session) {
   
-  sampleFModReturns <- sampleFData_Server("sampleFData", sampleFData, sampleFInitialFilterValues, rsdLimits = rsdLimits)
+  sampleFModReturns <- sampleFData_Server("sampleFData", filterLookupDf, sampleFData, sampleFInitialFilterValues, rsdLimits = rsdLimits)
   summarizedDataModReturns <- summarizedData_Server("summarizedData", currentSummaryData, currentSummariesInitialFilterValues)
   
   #nned the first time visible reactiveVals becuase nothing is returned at first from the mods; once render buttons are clicked the the displayBUttons are activated
