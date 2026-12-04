@@ -32,7 +32,7 @@ for (i in list.files("./modules/")) {
 }
 
 neededFunctions <- c("getCombinedSummariesTables.R", "getLengthWeightGraph.R", 
-                     "getLengthFrequenciesGraph.R", "getRelativeWeightGraph.R")
+                     "getLengthFrequenciesGraph.R", "getRelativeWeightGraph.R", "sync_virtual_dropdown.R")
 for (i in neededFunctions) {
   source(paste0("./functions/",i))
 }

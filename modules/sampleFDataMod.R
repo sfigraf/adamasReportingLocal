@@ -91,25 +91,7 @@ sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits)
       #used to keep track of if the data gets rendered in the mainpanel or not
       downloadButtonVisible <- reactiveVal(FALSE)
       
-      ##helper function:
-      filter_local_lookup <- function(df, filters, exclude = "") {
-        if (exclude != "AreaBio" && isTruthy(filters$AreaBio)) {
-          df <- df[df$AreaBio %in% filters$AreaBio, , drop = FALSE]
-        }
-        if (exclude != "SpConBio" && isTruthy(filters$SpConBio)) {
-          df <- df[df$SpConBio %in% filters$SpConBio, , drop = FALSE]
-        }
-        if (exclude != "WaterName" && isTruthy(filters$WaterName)) {
-          df <- df[df$WaterName %in% filters$WaterName, , drop = FALSE]
-        }
-        if (exclude != "StationCode" && isTruthy(filters$StationCode)) {
-          df <- df[df$StationCode %in% filters$StationCode, , drop = FALSE]
-        }
-        if (exclude != "SurveyID" && isTruthy(filters$SurveyID)) {
-          df <- df[df$SurveyID %in% as.numeric(filters$SurveyID), , drop = FALSE]
-        }
-        df
-      }
+
 
 # UI Components -----------------------------------------------------------
       
@@ -143,57 +125,30 @@ sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits)
         surveyIDSearch    = as.character(sort(initialValues$allSurveyIDs))
       )
       
-      # Helper to update a single virtualSelectInput safely without loops
-      # Inside syncDropdown():
-      syncDropdown <- function(inputId, colName, excludeName, defaultChoices, isNumericSort = FALSE) {
-        f <- activeSelectFilters()
-        otherActive <- f[names(f) != excludeName]
-        
-        if (!any(vapply(otherActive, isTruthy, logical(1)))) {
-          newChoices <- as.character(defaultChoices)
-        } else {
-          subDf  <- filter_local_lookup(filterLookupDf, f, exclude = excludeName)
-          pulled <- unique(subDf[[colName]])
-          pulled <- pulled[!is.na(pulled)]
-          
-          if (isNumericSort) {
-            newChoices <- as.character(sort(as.numeric(pulled)))
-          } else {
-            newChoices <- sort(as.character(pulled))
-          }
-        }
-        
-        currentSel <- as.character(input[[inputId]])
-        validSel   <- intersect(currentSel, newChoices)
-        
-        choicesChanged   <- !identical(prevChoices[[inputId]], newChoices)
-        selectionInvalid <- !identical(sort(currentSel), sort(validSel))
-        
-        if (choicesChanged || selectionInvalid) {
-          prevChoices[[inputId]] <- newChoices
-          freezeReactiveValue(input, inputId)
-          updateVirtualSelect(
-            session  = session,
-            inputId  = inputId,
-            choices  = newChoices,
-            selected = if (length(validSel) > 0) validSel else character(0)
-          )
-        }
-      }
+    
       
-      # Note: pass column names as strings now ("AreaBio" instead of AreaBio):
+      # # Note: pass column names as strings now ("AreaBio" instead of AreaBio):
+      # observeEvent(activeSelectFilters(), {
+      #   syncDropdown("areaBioSearch",     "AreaBio",     "AreaBio",     initialValues$allBios)
+      #   syncDropdown("SpConBioSearch",    "SpConBio",    "SpConBio",    initialValues$allSPBios)
+      #   syncDropdown("waterNameSearch",   "WaterName",   "WaterName",   initialValues$allDistinctWaters)
+      #   syncDropdown("stationCodeSearch", "StationCode", "StationCode", sort(initialValues$allStationCodes))
+      #   syncDropdown("surveyIDSearch",    "SurveyID",    "SurveyID",    sort(initialValues$allSurveyIDs), isNumericSort = TRUE)
+      # }, ignoreInit = TRUE)
+      
       observeEvent(activeSelectFilters(), {
-        syncDropdown("areaBioSearch",     "AreaBio",     "AreaBio",     initialValues$allBios)
-        syncDropdown("SpConBioSearch",    "SpConBio",    "SpConBio",    initialValues$allSPBios)
-        syncDropdown("waterNameSearch",   "WaterName",   "WaterName",   initialValues$allDistinctWaters)
-        syncDropdown("stationCodeSearch", "StationCode", "StationCode", sort(initialValues$allStationCodes))
-        syncDropdown("surveyIDSearch",    "SurveyID",    "SurveyID",    sort(initialValues$allSurveyIDs), isNumericSort = TRUE)
+        f <- activeSelectFilters()
+        sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "areaBioSearch",     "AreaBio",     initialValues$allBios)
+        sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "SpConBioSearch",    "SpConBio",    initialValues$allSPBios)
+        sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "waterNameSearch",   "WaterName",   initialValues$allDistinctWaters)
+        sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "stationCodeSearch", "StationCode", initialValues$allStationCodes)
+        sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "surveyIDSearch",    "SurveyID",    initialValues$allSurveyIDs, is_numeric_sort = TRUE)
       }, ignoreInit = TRUE)
       
       
       output$yearSliderUI <- renderUI({
         req(hasAnySelection())
-        subDf <- filter_local_lookup(filterLookupDf, activeSelectFilters(), exclude = "")
+        subDf <- filter_lookup_df(filterLookupDf, activeSelectFilters(), exclude = "")
         allyears <- unique(subDf$SampleYear)
         allyears <- allyears[!is.na(allyears)]
         req(length(allyears) > 0)
@@ -221,7 +176,7 @@ sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits)
           yearMin <- as.integer(input$yearSlider[1])
           yearMax <- as.integer(input$yearSlider[2])
           
-          subDf <- filter_local_lookup(filterLookupDf, activeSelectFilters(), exclude = "")
+          subDf <- filter_lookup_df(filterLookupDf, activeSelectFilters(), exclude = "")
           subDf <- subDf[!is.na(subDf$SampleYear) & subDf$SampleYear >= yearMin & subDf$SampleYear <= yearMax, , drop = FALSE]
           
           minLen <- suppressWarnings(min(subDf$min_len, na.rm = TRUE))
