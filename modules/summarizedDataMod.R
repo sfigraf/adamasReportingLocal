@@ -98,71 +98,33 @@ summarizedData_Server <- function(id, currentSummaryDataAsTable, initialValues) 
         waterNameSearch = as.character(defaultSummaryWaters)
       )
       
-      syncSummaryDropdown <- function(inputId, colName, excludeName, defaultChoices) {
-        f <- activeSummaryFilters()
-        otherActive <- f[names(f) != excludeName]
-        
-        if (!any(vapply(otherActive, isTruthy, logical(1)))) {
-          newChoices <- as.character(defaultChoices)
-        } else {
-          subDf  <- filter_summary_lookup(summaryLookupDf, f, exclude = excludeName)
-          pulled <- unique(subDf[[colName]])
-          newChoices <- sort(as.character(pulled[!is.na(pulled)]))
-        }
-        
-        currentSel <- as.character(input[[inputId]])
-        validSel   <- intersect(currentSel, newChoices)
-        
-        choicesChanged   <- !identical(prevChoices[[inputId]], newChoices)
-        selectionInvalid <- !identical(sort(currentSel), sort(validSel))
-        
-        if (choicesChanged || selectionInvalid) {
-          prevChoices[[inputId]] <- newChoices
-          freezeReactiveValue(input, inputId)
-          updateVirtualSelect(
-            session  = session,
-            inputId  = inputId,
-            choices  = newChoices,
-            selected = if (length(validSel) > 0) validSel else character(0)
-          )
-        }
-      }
-      
+
       # 3. Single observer updates both dropdowns AND the Year Slider together
       observeEvent(activeSummaryFilters(), {
-        # Cascade dropdowns (AreaBio <-> WaterName)
-        syncSummaryDropdown("areaBioSearch",   "AreaBio",   "AreaBio",   defaultSummaryBios)
-        syncSummaryDropdown("waterNameSearch", "WaterName", "WaterName", defaultSummaryWaters)
-        
-        # Cascade down to Year Slider based on BOTH AreaBio and WaterName
         f <- activeSummaryFilters()
+        sync_virtual_dropdown(session, input, prevChoices, summaryLookupDf, f, "areaBioSearch",   "AreaBio",   defaultSummaryBios)
+        sync_virtual_dropdown(session, input, prevChoices, summaryLookupDf, f, "waterNameSearch", "WaterName", defaultSummaryWaters)
+        
+        # Update Year Slider using the same shared filter_lookup_df()
         if (any(vapply(f, isTruthy, logical(1)))) {
-          subDf <- filter_summary_lookup(summaryLookupDf, f, exclude = "")
+          subDf      <- filter_lookup_df(summaryLookupDf, f)
           validYears <- subDf$SampleYear[!is.na(subDf$SampleYear)]
         } else {
           validYears <- initialValues$allYearsSummarizedData
         }
         
         if (length(validYears) > 0) {
-          minYr <- min(validYears)
-          maxYr <- max(validYears)
-          
-          # Preserve user's narrowed year window if it still fits within new bounds
+          minYr  <- min(validYears)
+          maxYr  <- max(validYears)
           currYr <- isolate(input$yearSlider)
-          valYr <- if (isTruthy(currYr) && length(currYr) == 2) {
+          valYr  <- if (isTruthy(currYr) && length(currYr) == 2) {
             c(max(minYr, currYr[1]), min(maxYr, currYr[2]))
           } else {
             c(minYr, maxYr)
           }
           if (valYr[1] > valYr[2]) valYr <- c(minYr, maxYr)
           
-          updateSliderInput(
-            session = session,
-            inputId = "yearSlider",
-            min     = minYr,
-            max     = maxYr,
-            value   = valYr
-          )
+          updateSliderInput(session, "yearSlider", min = minYr, max = maxYr, value = valYr)
         }
       }, ignoreInit = TRUE)
       
