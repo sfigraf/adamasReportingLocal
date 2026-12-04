@@ -146,33 +146,51 @@ sampleFInitialFilterValues <- list(
 #current summary options for filters
 currentSummaryData <- tbl(pool, "CurrentSummary")
 
-if(!exists("allYearsSummarizedData")){
-  allYearsSummarizedData <- currentSummaryData %>%
-    distinct(year(SampleDate)) %>%
-    pull()
-}
+# 1. Single fast startup query for the Summarized Data module
+summaryLookupDf <- currentSummaryData %>%
+  mutate(SampleYear = year(SampleDate)) %>%
+  distinct(AreaBio, WaterName, SampleYear) %>%
+  collect()
 
-if(!exists("allBiosSummarizedData")){
-  allBiosSummarizedData <- currentSummaryData %>%
-    distinct(AreaBio) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
-
-if(!exists("allDistinctWatersSummarizedData")){
-  allDistinctWatersSummarizedData <- currentSummaryData %>%
-    distinct(WaterName) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
-
+# 2. Add to your existing initialValues list (no extra SQL queries!)
 currentSummariesInitialFilterValues <- list(
-  "allYearsSummarizedData" = allYearsSummarizedData, 
-  "allBiosSummarizedData" = allBiosSummarizedData, 
-  "allDistinctWatersSummarizedData" = allDistinctWatersSummarizedData
+  summaryLookupDf = summaryLookupDf, 
+  allBiosSummarizedData        = clean_sort(summaryLookupDf$AreaBio), 
+  allDistinctWatersSummarizedData = clean_sort(summaryLookupDf$WaterName), 
+  allYearsSummarizedData       = sort(unique(summaryLookupDf$SampleYear[!is.na(summaryLookupDf$SampleYear)]))
 )
+# initialValues$summaryLookupDf              <- summaryLookupDf
+# initialValues$allBiosSummarizedData        <- clean_sort(summaryLookupDf$AreaBio)
+# initialValues$allDistinctWatersSummarizedData <- clean_sort(summaryLookupDf$WaterName)
+# initialValues$allYearsSummarizedData       <- sort(unique(summaryLookupDf$SampleYear[!is.na(summaryLookupDf$SampleYear)]))
+
+# if(!exists("allYearsSummarizedData")){
+#   allYearsSummarizedData <- currentSummaryData %>%
+#     distinct(year(SampleDate)) %>%
+#     pull()
+# }
+# 
+# if(!exists("allBiosSummarizedData")){
+#   allBiosSummarizedData <- currentSummaryData %>%
+#     distinct(AreaBio) %>%
+#     show_query() %>%
+#     pull() %>%
+#     sort()
+# }
+# 
+# if(!exists("allDistinctWatersSummarizedData")){
+#   allDistinctWatersSummarizedData <- currentSummaryData %>%
+#     distinct(WaterName) %>%
+#     show_query() %>%
+#     pull() %>%
+#     sort()
+# }
+# 
+# currentSummariesInitialFilterValues <- list(
+#   "allYearsSummarizedData" = allYearsSummarizedData, 
+#   "allBiosSummarizedData" = allBiosSummarizedData, 
+#   "allDistinctWatersSummarizedData" = allDistinctWatersSummarizedData
+# )
 #rsd limits for graph rsd ranges
 rsdLimits <- tbl(pool, "RSDLimitsView") %>%
   collect()
