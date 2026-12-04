@@ -42,67 +42,76 @@ for (i in neededFunctions) {
 ###sampleFData options for filters
 sampleFData <- tbl(pool, "SampleFView")
 
-if(!exists("allDistinctWaters")){
-  allDistinctWaters <- sampleFData %>%
-    distinct(WaterName) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
+# if(!exists("allDistinctWaters")){
+#   allDistinctWaters <- sampleFData %>%
+#     distinct(WaterName) %>%
+#     show_query() %>%
+#     pull() %>%
+#     sort()
+# }
+# 
+# if(!exists("allYears")){
+#   allYearssql <- c("SELECT DISTINCT year(SampleDate) FROM SampleFView")
+#   allYears <- dbGetQuery(pool, allYearssql)
+# }
+# 
+# if(!exists("allBios")){
+#   allBios <- sampleFData %>%
+#     distinct(AreaBio) %>%
+#     show_query() %>%
+#     pull() %>%
+#     sort()
+# }
+# 
+# if(!exists("allSPBios")){
+#   allSPBios <- sampleFData %>%
+#     distinct(SpConBio) %>%
+#     show_query() %>%
+#     pull() %>%
+#     sort()
+# }
+# 
+# if(!exists("allStationCodes")){
+#   allStationCodes <- sampleFData %>%
+#     distinct(StationCode) %>%
+#     show_query() %>%
+#     pull() %>%
+#     sort()
+# }
+# 
+# if(!exists("allSurveyIDs")){
+#   allSurveyIDs <- sampleFData %>%
+#     distinct(SurveyID) %>%
+#     show_query() %>%
+#     pull() %>%
+#     sort()
+# }
+# 
+# if(!exists("allLengths")){
+#   allLengths <- sampleFData %>%
+#     distinct(Length_mm) %>%
+#     show_query() %>%
+#     pull() 
+# }
+# 
+# sampleFInitialFilterValues <- list(
+#   "allBios" = allBios,
+#   "allSPBios" = allSPBios,
+#   "allDistinctWaters" = allDistinctWaters,
+#   "allStationCodes" = allStationCodes,
+#   "allSurveyIDs" = allSurveyIDs,
+#   "allYears" = allYears,
+#   "allLengths" = allLengths
+# )
 
-if(!exists("allYears")){
-  allYearssql <- c("SELECT DISTINCT year(SampleDate) FROM SampleFView")
-  allYears <- dbGetQuery(pool, allYearssql)
+clean_sort <- function(x, numeric_sort = FALSE) {
+  x <- unique(x[!is.na(x)])
+  if (numeric_sort) {
+    as.character(sort(as.numeric(x)))
+  } else {
+    sort(as.character(x))
+  }
 }
-
-if(!exists("allBios")){
-  allBios <- sampleFData %>%
-    distinct(AreaBio) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
-
-if(!exists("allSPBios")){
-  allSPBios <- sampleFData %>%
-    distinct(SpConBio) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
-
-if(!exists("allStationCodes")){
-  allStationCodes <- sampleFData %>%
-    distinct(StationCode) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
-
-if(!exists("allSurveyIDs")){
-  allSurveyIDs <- sampleFData %>%
-    distinct(SurveyID) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
-
-if(!exists("allLengths")){
-  allLengths <- sampleFData %>%
-    distinct(Length_mm) %>%
-    show_query() %>%
-    pull() 
-}
-
-sampleFInitialFilterValues <- list(
-  "allBios" = allBios,
-  "allSPBios" = allSPBios,
-  "allDistinctWaters" = allDistinctWaters,
-  "allStationCodes" = allStationCodes,
-  "allSurveyIDs" = allSurveyIDs,
-  "allYears" = allYears,
-  "allLengths" = allLengths
-)
 
 filterLookupDf <- sampleFData %>%
   mutate(SampleYear = year(SampleDate)) %>%
@@ -113,6 +122,24 @@ filterLookupDf <- sampleFData %>%
     .groups = "drop"
   ) %>%
   collect()
+
+filterLookupDf$min_len[!is.finite(filterLookupDf$min_len)] <- NA_real_
+filterLookupDf$max_len[!is.finite(filterLookupDf$max_len)] <- NA_real_
+
+# 2. Zero extra SQL queries: build initialValues instantly in R RAM
+sampleFInitialFilterValues <- list(
+  lookupDf          = filterLookupDf,
+  allBios           = clean_sort(filterLookupDf$AreaBio),
+  allSPBios         = clean_sort(filterLookupDf$SpConBio),
+  allDistinctWaters = clean_sort(filterLookupDf$WaterName),
+  allStationCodes   = clean_sort(filterLookupDf$StationCode),
+  allSurveyIDs      = clean_sort(filterLookupDf$SurveyID, numeric_sort = TRUE),
+  # Only needed for min/max bounds when no dropdowns are selected yet:
+  allLengths        = c(
+    min(filterLookupDf$min_len, na.rm = TRUE),
+    max(filterLookupDf$max_len, na.rm = TRUE)
+  )
+)
 
 
 ###Same thing for current summaries
@@ -176,7 +203,7 @@ ui <- bslib::page_navbar(
 
 server <- function(input, output, session) {
   
-  sampleFModReturns <- sampleFData_Server("sampleFData", filterLookupDf, sampleFData, sampleFInitialFilterValues, rsdLimits = rsdLimits)
+  sampleFModReturns <- sampleFData_Server("sampleFData", sampleFData, sampleFInitialFilterValues, rsdLimits = rsdLimits)
   summarizedDataModReturns <- summarizedData_Server("summarizedData", currentSummaryData, currentSummariesInitialFilterValues)
   
   #nned the first time visible reactiveVals becuase nothing is returned at first from the mods; once render buttons are clicked the the displayBUttons are activated

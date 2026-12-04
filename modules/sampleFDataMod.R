@@ -80,11 +80,13 @@ sampleFData_UI <- function(id, initialValues) {
   )
 }
 
-sampleFData_Server <- function(id, filterLookupDf, sampleFDataAsTable, initialValues, rsdLimits) {
+sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits) {
   moduleServer(
     id,
     function(input, output, session) {
       ns <- session$ns
+      
+      filterLookupDf <- initialValues$lookupDf
       
       #used to keep track of if the data gets rendered in the mainpanel or not
       downloadButtonVisible <- reactiveVal(FALSE)
