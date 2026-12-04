@@ -18,3 +18,5 @@ HowToConnectToADAMAS.R
 .Rhistory
 
 adamasDeploy.sh
+
+.Renviron
