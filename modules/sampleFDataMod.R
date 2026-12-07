@@ -85,7 +85,7 @@ sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits)
     id,
     function(input, output, session) {
       ns <- session$ns
-      
+      #define lookup df
       filterLookupDf <- initialValues$lookupDf
       
       #used to keep track of if the data gets rendered in the mainpanel or not
@@ -107,8 +107,8 @@ sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits)
           StationCode = input$stationCodeSearch,
           SurveyID    = input$surveyIDSearch
         )
-      }) %>% debounce(300)
-      
+      }) %>% debounce(300) #this is 3 tenths of a second
+      #checks if there is a selection ready to go, shoudl we render the UI or not
       hasAnySelection <- reactive({
         f <- activeSelectFilters()
         any(vapply(f, isTruthy, logical(1)))
@@ -128,13 +128,7 @@ sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits)
     
       
       # # Note: pass column names as strings now ("AreaBio" instead of AreaBio):
-      # observeEvent(activeSelectFilters(), {
-      #   syncDropdown("areaBioSearch",     "AreaBio",     "AreaBio",     initialValues$allBios)
-      #   syncDropdown("SpConBioSearch",    "SpConBio",    "SpConBio",    initialValues$allSPBios)
-      #   syncDropdown("waterNameSearch",   "WaterName",   "WaterName",   initialValues$allDistinctWaters)
-      #   syncDropdown("stationCodeSearch", "StationCode", "StationCode", sort(initialValues$allStationCodes))
-      #   syncDropdown("surveyIDSearch",    "SurveyID",    "SurveyID",    sort(initialValues$allSurveyIDs), isNumericSort = TRUE)
-      # }, ignoreInit = TRUE)
+      #when there is a change to activeSelectFilters(), run sync_virtual_dropdown on all dropdowns
       
       observeEvent(activeSelectFilters(), {
         f <- activeSelectFilters()
@@ -142,6 +136,7 @@ sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits)
         sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "SpConBioSearch",    "SpConBio",    initialValues$allSPBios)
         sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "waterNameSearch",   "WaterName",   initialValues$allDistinctWaters)
         sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "stationCodeSearch", "StationCode", initialValues$allStationCodes)
+        #since this is a numeric column, let the function know for how to sort it
         sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "surveyIDSearch",    "SurveyID",    initialValues$allSurveyIDs, is_numeric_sort = TRUE)
       }, ignoreInit = TRUE)
       
@@ -222,9 +217,7 @@ sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits)
           return(p("Please select at least one Area Bio, Sp Con Bio, Water Name, Station Code, or Survey ID before rendering.", 
                    style = "color: gray;"))
         }
-        # waterNameInputCheck <- isolate(isTruthy(input$waterNameSearch))
-        # stationCodeInputCheck <- isolate(isTruthy(input$stationCodeSearch))
-        # surveyIDInputCheck <- isolate(isTruthy(input$surveyIDSearch))
+
         lengthInputCheck <- isolate(all(is.numeric(input$lengthSlider)))
         
         #tracks which tab within each tabset is selected and ui renders to that tab after new data render
