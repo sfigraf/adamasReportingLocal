@@ -148,11 +148,13 @@ summarizedData_Server <- function(id, currentSummaryDataAsTable, initialValues) 
         
         if (isTruthy(areaBios)) {
           currentSummaryDataToFilter <- currentSummaryDataToFilter %>%
+            #!! bang bang operator tells it to evaluate this statement instead of looking for a column named areaBios; not sure if 100% needed but ok
             filter(AreaBio %in% !!areaBios)
         }
         
         finalFilteredData <- currentSummaryDataToFilter %>%
           collect() %>%
+          #columns in this db are "blobs" type which are found in DBs I guess. this converts them to character type and allows DT to display them
           mutate(across(
             where(~inherits(., "blob")), 
             ~vapply(., function(x) paste(as.character(x), collapse = ""), character(1))
