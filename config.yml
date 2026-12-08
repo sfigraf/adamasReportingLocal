@@ -1,0 +1,9 @@
+default:
+  db_user: !expr Sys.getenv("DB_USER")
+  db_pass: !expr Sys.getenv("DB_PASS")
+  db_host: "localhost"
+
+production:
+  db_user: !expr Sys.getenv("DB_USER")
+  db_pass: !expr Sys.getenv("DB_PASS")
+  db_host: "10.0.0.5"

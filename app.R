@@ -32,7 +32,7 @@ for (i in list.files("./modules/")) {
 }
 
 neededFunctions <- c("getCombinedSummariesTables.R", "getLengthWeightGraph.R", 
-                     "getLengthFrequenciesGraph.R", "getRelativeWeightGraph.R")
+                     "getLengthFrequenciesGraph.R", "getRelativeWeightGraph.R", "sync_virtual_dropdown.R")
 for (i in neededFunctions) {
   source(paste0("./functions/",i))
 }
@@ -42,66 +42,42 @@ for (i in neededFunctions) {
 ###sampleFData options for filters
 sampleFData <- tbl(pool, "SampleFView")
 
-if(!exists("allDistinctWaters")){
-  allDistinctWaters <- sampleFData %>%
-    distinct(WaterName) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
+
+clean_sort <- function(x, numeric_sort = FALSE) {
+  x <- unique(x[!is.na(x)])
+  if (numeric_sort) {
+    as.character(sort(as.numeric(x)))
+  } else {
+    sort(as.character(x))
+  }
 }
 
-if(!exists("allYears")){
-  allYearssql <- c("SELECT DISTINCT year(SampleDate) FROM SampleFView")
-  allYears <- dbGetQuery(pool, allYearssql)
-}
+filterLookupDf <- sampleFData %>%
+  mutate(SampleYear = year(SampleDate)) %>%
+  group_by(AreaBio, SpConBio, WaterName, StationCode, SurveyID, SampleYear) %>%
+  summarise(
+    min_len = min(Length_mm, na.rm = TRUE),
+    max_len = max(Length_mm, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  collect()
 
-if(!exists("allBios")){
-  allBios <- sampleFData %>%
-    distinct(AreaBio) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
+filterLookupDf$min_len[!is.finite(filterLookupDf$min_len)] <- NA_real_
+filterLookupDf$max_len[!is.finite(filterLookupDf$max_len)] <- NA_real_
 
-if(!exists("allSPBios")){
-  allSPBios <- sampleFData %>%
-    distinct(SpConBio) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
-
-if(!exists("allStationCodes")){
-  allStationCodes <- sampleFData %>%
-    distinct(StationCode) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
-
-if(!exists("allSurveyIDs")){
-  allSurveyIDs <- sampleFData %>%
-    distinct(SurveyID) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
-
-if(!exists("allLengths")){
-  allLengths <- sampleFData %>%
-    distinct(Length_mm) %>%
-    show_query() %>%
-    pull() 
-}
-
+# 2. Zero extra SQL queries: build initialValues instantly in R RAM
 sampleFInitialFilterValues <- list(
-  "allBios" = allBios,
-  "allSPBios" = allSPBios,
-  "allDistinctWaters" = allDistinctWaters,
-  "allStationCodes" = allStationCodes,
-  "allSurveyIDs" = allSurveyIDs,
-  "allYears" = allYears,
-  "allLengths" = allLengths
+  lookupDf          = filterLookupDf,
+  allBios           = clean_sort(filterLookupDf$AreaBio),
+  allSPBios         = clean_sort(filterLookupDf$SpConBio),
+  allDistinctWaters = clean_sort(filterLookupDf$WaterName),
+  allStationCodes   = clean_sort(filterLookupDf$StationCode),
+  allSurveyIDs      = clean_sort(filterLookupDf$SurveyID, numeric_sort = TRUE),
+  # Only needed for min/max bounds when no dropdowns are selected yet:
+  allLengths        = c(
+    min(filterLookupDf$min_len, na.rm = TRUE),
+    max(filterLookupDf$max_len, na.rm = TRUE)
+  )
 )
 
 
@@ -109,43 +85,31 @@ sampleFInitialFilterValues <- list(
 #current summary options for filters
 currentSummaryData <- tbl(pool, "CurrentSummary")
 
-if(!exists("allYearsSummarizedData")){
-  allYearsSummarizedData <- currentSummaryData %>%
-    distinct(year(SampleDate)) %>%
-    pull()
-}
+# 1. Single fast startup query for the Summarized Data module
+summaryLookupDf <- currentSummaryData %>%
+  mutate(SampleYear = year(SampleDate)) %>%
+  distinct(AreaBio, WaterName, SampleYear) %>%
+  collect()
 
-if(!exists("allBiosSummarizedData")){
-  allBiosSummarizedData <- currentSummaryData %>%
-    distinct(AreaBio) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
-
-if(!exists("allDistinctWatersSummarizedData")){
-  allDistinctWatersSummarizedData <- currentSummaryData %>%
-    distinct(WaterName) %>%
-    show_query() %>%
-    pull() %>%
-    sort()
-}
-
+# 2. Add to your existing initialValues list (no extra SQL queries!)
 currentSummariesInitialFilterValues <- list(
-  "allYearsSummarizedData" = allYearsSummarizedData, 
-  "allBiosSummarizedData" = allBiosSummarizedData, 
-  "allDistinctWatersSummarizedData" = allDistinctWatersSummarizedData
+  summaryLookupDf = summaryLookupDf, 
+  allBiosSummarizedData        = clean_sort(summaryLookupDf$AreaBio), 
+  allDistinctWatersSummarizedData = clean_sort(summaryLookupDf$WaterName), 
+  allYearsSummarizedData       = sort(unique(summaryLookupDf$SampleYear[!is.na(summaryLookupDf$SampleYear)]))
 )
+
 #rsd limits for graph rsd ranges
 rsdLimits <- tbl(pool, "RSDLimitsView") %>%
   collect()
 
 ui <- bslib::page_navbar(
   theme = my_theme,
-  title = div(img(src="CPWLogoLarge.png", height = "60px", style = "margin-right: 15px;"), "Adamas Reporting"),
-  #navbar_options = navbar_options(collapsible = FALSE),
-  #selected = c("Map"),
-  window_title = HTML("<title>Adamas Reporting</title> <link rel='icon' type='image/gif/png' href='CPWLogoLarge.png'>"),
+  title = div(img(src = "CPWLogoLarge.png", height = "60px", style = "margin-right: 15px;"), "Adamas Reporting"),
+  window_title = "Adamas Reporting",
+  header = tags$head(
+    tags$link(rel = "icon", type = "image/png", href = "CPWLogoLarge.png")
+  ),
   #this part changes the navbar options
   # header = tags$head(
   #   tags$link(rel = "stylesheet", type = "text/css", href = "customStyles.css")

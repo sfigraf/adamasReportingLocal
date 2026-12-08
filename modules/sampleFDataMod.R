@@ -85,232 +85,112 @@ sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits)
     id,
     function(input, output, session) {
       ns <- session$ns
+      #define lookup df
+      filterLookupDf <- initialValues$lookupDf
       
       #used to keep track of if the data gets rendered in the mainpanel or not
       downloadButtonVisible <- reactiveVal(FALSE)
+      
+
 
 # UI Components -----------------------------------------------------------
       
-      # if sp bio or area bio updates, I want the waterNames and station codes to update
-      inputsToListen <- reactive({
+      # UI Components (Cross-Filtering / Cascading Logic) -----------------------
+      
+      # 1. Gather all 5 select inputs and debounce slightly (300ms) so clicking 
+      #    multiple checkboxes in VirtualSelect doesn't fire 5 separate SQL queries
+      activeSelectFilters <- reactive({
         list(
-          input$areaBioSearch,
-          input$SpConBioSearch
+          AreaBio     = input$areaBioSearch,
+          SpConBio    = input$SpConBioSearch,
+          WaterName   = input$waterNameSearch,
+          StationCode = input$stationCodeSearch,
+          SurveyID    = input$surveyIDSearch
         )
+      }) %>% debounce(300) #this is 3 tenths of a second
+      #checks if there is a selection ready to go, shoudl we render the UI or not
+      hasAnySelection <- reactive({
+        f <- activeSelectFilters()
+        any(vapply(f, isTruthy, logical(1)))
       })
       
-      observeEvent(inputsToListen(), {
-        
-        areaBios <- input$areaBioSearch
-        spConBios <- input$SpConBioSearch
-        #build query incrementally
-        
-        #if there is anything selected in either areaBios or Specis bios, udpate waternames and station code options
-        #else, just go back to default options
-        if(isTruthy(areaBios) || isTruthy(spConBios)){
-          if(isTruthy(areaBios)){
-            sampleFDataAsTable <- sampleFDataAsTable %>%
-              #!! bang bang operator tells it to evaluate this statement instead of looking for a column named areaBios; not sure if 100% needed but ok
-              filter(AreaBio %in% !!areaBios)
-            
-          }#allows it so query builds like a AND statement
-          if(isTruthy(spConBios)) {
-            sampleFDataAsTable <- sampleFDataAsTable %>%
-              filter(SpConBio %in% !!spConBios)
-          } 
-          
-          ##freeze these input reactive values and ignore downstream observers (in this case, the Slider UI render) until they have completely finisheed
-          #this prevents slider from "re-rendering" once first for watername update and again for stationcode update
-          #could also try looking into debounce() to wait a few milliseconds for the reactives to settle
-          #from shiny website:  it’s actually good practice to always use it when you dynamically change an input value. The actual modification takes some time to flow to the browser then back to Shiny, and in the interim any reads of the value are at best wasted, and at worst lead to errors. Use freezeReactiveValue() to tell all downstream calculations that an input value is stale and they should save their effort until it’s useful.
-          #https://mastering-shiny.org/action-dynamic.html
-          freezeReactiveValue(input, "waterNameSearch")
-          freezeReactiveValue(input, "stationCodeSearch")
-          freezeReactiveValue(input, "surveyIDSearch")
-          freezeReactiveValue(input, "lengthSlider")
-          
-          
-          #update waterNmaes based on bio selection
-          selectedWaterNames <- sampleFDataAsTable %>%
-            distinct(WaterName) %>%
-            #show_query() %>%
-            #collect() is when the query actually runs, just builds a query until then
-            #returns as df
-            collect() %>%
-            #just pulls out the one column
-            pull() %>%
-            sort() %>%
-            as.character()
-          #error: in as.vector: cannot coerce type 'environment' to vector of type 'character' solved by explicitly making it a character. 
-          #cleanChoices <- as.character(selectedWaterNames)
-          updateVirtualSelect(
-            session = session,
-            "waterNameSearch", 
-            choices = selectedWaterNames, 
-            selected = selectedWaterNames
-          )
-          
-          #update station codes based on bio selection
-          selectedStationCodes <- sampleFDataAsTable %>%
-            distinct(StationCode) %>%
-            #show_query() %>%
-            #collect() is when the query actually runs, just builds a query until then
-            #returns as df
-            collect() %>%
-            #just pulls out the one column
-            pull() %>%
-            sort() %>%
-            as.character()
-          
-          
-          updateVirtualSelect(
-            session = session,
-            "stationCodeSearch", 
-            choices = sort(selectedStationCodes), 
-            selected = selectedStationCodes
-          ) 
-          
-          #update SurveyID based on bio selection
-          selectedSurveyIDs <- sampleFDataAsTable %>%
-            distinct(SurveyID) %>%
-            collect() %>%
-            pull() %>%
-            as.numeric() %>%
-            sort() 
-          
-          updateVirtualSelect(
-            session = session,
-            "surveyIDSearch", 
-            choices = sort(selectedSurveyIDs), 
-            selected = selectedSurveyIDs
-          ) 
-          
-        } else {
-          updateVirtualSelect(
-            session = session,
-            "waterNameSearch", 
-            choices = initialValues$allDistinctWaters
-          )
-          
-          updateVirtualSelect(
-            session = session,
-            "stationCodeSearch", 
-            choices = initialValues$allStationCodes
-          )
-          
-          updateVirtualSelect(
-            session = session,
-            "surveyIDSearch", 
-            choices = initialValues$allSurveyIDs
-          )
-          
-        }
-        
-      }, ignoreInit = TRUE) #not sure why i don't need ignoreNull here and it works but whatever
+      # 2. Track previous choices in a reactiveValues cache so we ONLY call 
+      #    updateVirtualSelect when choices or valid selections genuinely change.
+      #    This completely prevents infinite reactive loops!
+      prevChoices <- reactiveValues(
+        areaBioSearch     = as.character(initialValues$allBios),
+        SpConBioSearch    = as.character(initialValues$allSPBios),
+        waterNameSearch   = as.character(initialValues$allDistinctWaters),
+        stationCodeSearch = as.character(sort(initialValues$allStationCodes)),
+        surveyIDSearch    = as.character(sort(initialValues$allSurveyIDs))
+      )
       
-      #year slider renders and updates with changes to each of the waterNames or station codes
-      #waternames an changes based on sp con bio or area bio above
+    
+      
+      # # Note: pass column names as strings now ("AreaBio" instead of AreaBio):
+      #when there is a change to activeSelectFilters(), run sync_virtual_dropdown on all dropdowns
+      
+      observeEvent(activeSelectFilters(), {
+        f <- activeSelectFilters()
+        sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "areaBioSearch",     "AreaBio",     initialValues$allBios)
+        sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "SpConBioSearch",    "SpConBio",    initialValues$allSPBios)
+        sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "waterNameSearch",   "WaterName",   initialValues$allDistinctWaters)
+        sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "stationCodeSearch", "StationCode", initialValues$allStationCodes)
+        #since this is a numeric column, let the function know for how to sort it
+        sync_virtual_dropdown(session, input, prevChoices, filterLookupDf, f, "surveyIDSearch",    "SurveyID",    initialValues$allSurveyIDs, is_numeric_sort = TRUE)
+      }, ignoreInit = TRUE)
+      
       
       output$yearSliderUI <- renderUI({
-        #\|| means that second element will be only be evaluated if first isn't true; not sure if it matters here but probably speeds it up a tad
-        if(isTruthy(input$waterNameSearch) || isTruthy(input$stationCodeSearch) || isTruthy(input$surveyIDSearch)) { #|| isTruthy(input$SpConBioSearch) #|| isTruthy(input$areaBioSearch)
-          #update years based on waterName,
-          waterNames <- input$waterNameSearch
-          stationCodes <- input$stationCodeSearch
-          surveyIDs <- input$surveyIDSearch
-          
-          #redundant but helps me keep straight in my head
-          sampleFForSlider <- sampleFDataAsTable
-
-          if(isTruthy(waterNames)){
-            sampleFForSlider <- sampleFForSlider %>%
-              filter(WaterName %in% waterNames)
-          }
-
-          if(isTruthy(stationCodes)){
-            sampleFForSlider <- sampleFForSlider %>%
-              filter(StationCode %in% stationCodes)
-          }
-          
-          if(isTruthy(surveyIDs)){
-            sampleFForSlider <- sampleFForSlider %>%
-              filter(SurveyID %in% surveyIDs)
-          }
-
-          allyears <- sampleFForSlider %>%
-            distinct(year(SampleDate)) %>%
-            #show_query() %>%
-            pull()
-          
-          return(
-            tagList(
-              sliderInput(ns("yearSlider"), "Date",
-                          min = min(allyears, na.rm = TRUE),
-                          max = max(allyears, na.rm = TRUE),
-                          value = c(min(allyears, na.rm = TRUE), max(allyears, na.rm = TRUE)),
-                          step = 1,
-                          sep = ""
-              )
-            )
-          )
-        } 
+        req(hasAnySelection())
+        subDf <- filter_lookup_df(filterLookupDf, activeSelectFilters(), exclude = "")
+        allyears <- unique(subDf$SampleYear)
+        allyears <- allyears[!is.na(allyears)]
+        req(length(allyears) > 0)
+        
+        minYr <- min(allyears)
+        maxYr <- max(allyears)
+        
+        currYr <- isolate(input$yearSlider)
+        valYr <- if (isTruthy(currYr) && length(currYr) == 2) {
+          c(max(minYr, currYr[1]), min(maxYr, currYr[2]))
+        } else {
+          c(minYr, maxYr)
+        }
+        if (valYr[1] > valYr[2]) valYr <- c(minYr, maxYr)
+        
+        sliderInput(ns("yearSlider"), "Date",
+                    min = minYr, max = maxYr, value = valYr, step = 1, sep = "")
       })
       
-      #adding optional length filter that updates based off year slider, water names, and station code
       output$lengthFilterUI <- renderUI({
-        
         req(input$lengthFilter)
         
-        if(isTruthy(input$waterNameSearch) || isTruthy(input$stationCodeSearch) || isTruthy(input$surveyIDSearch)) { #|| isTruthy(input$SpConBioSearch) #|| isTruthy(input$areaBioSearch) 
-          
+        if (hasAnySelection()) {
+          req(all(is.numeric(input$yearSlider)))
           yearMin <- as.integer(input$yearSlider[1])
           yearMax <- as.integer(input$yearSlider[2])
           
-          #update years based on waterName,
-          waterNames <- input$waterNameSearch
-          stationCodes <- input$stationCodeSearch
-          surveyIDs <- input$surveyIDSearch
+          subDf <- filter_lookup_df(filterLookupDf, activeSelectFilters(), exclude = "")
+          subDf <- subDf[!is.na(subDf$SampleYear) & subDf$SampleYear >= yearMin & subDf$SampleYear <= yearMax, , drop = FALSE]
           
-          sampleFForLengthSlider <- sampleFDataAsTable
-          
-          if(isTruthy(waterNames)){
-            sampleFForLengthSlider <- sampleFForLengthSlider %>%
-              filter(WaterName %in% waterNames)
-          }
-          
-          if(isTruthy(stationCodes)){
-            sampleFForLengthSlider <- sampleFForLengthSlider %>%
-              filter(StationCode %in% stationCodes)
-          }
-          
-          if(isTruthy(surveyIDs)){
-            sampleFForLengthSlider <- sampleFForLengthSlider %>%
-              filter(SurveyID %in% surveyIDs)
-          }
-          #filter based off selected years as well
-          #wait until year slider is valid before running this part
-          req(all(is.numeric(input$yearSlider)))
-          lengthListOptions <- sampleFForLengthSlider %>%
-            filter(year(SampleDate) >= yearMin & year(SampleDate) <= yearMax) %>%
-            distinct(Length_mm) %>%
-            #show_query() %>%
-            pull()
+          minLen <- suppressWarnings(min(subDf$min_len, na.rm = TRUE))
+          maxLen <- suppressWarnings(max(subDf$max_len, na.rm = TRUE))
         } else {
-          lengthListOptions <- allLengths
+          minLen <- min(initialValues$allLengths, na.rm = TRUE)
+          maxLen <- max(initialValues$allLengths, na.rm = TRUE)
         }
-        tagList(
-          
-          h6("Note: adding this filter automatically removes observations of fish with NA length"),
-          suppressWarnings({
-            sliderInput(ns("lengthSlider"), "Length (mm)",
-                        min = min(lengthListOptions, na.rm = TRUE),
-                        max = max(lengthListOptions, na.rm = TRUE),  
-                        value = c(min(lengthListOptions, na.rm = TRUE), max(lengthListOptions, na.rm = TRUE)),
-                        step = 1
-            )
-          })
+        
+        validate(
+          need(is.finite(minLen) && is.finite(maxLen), 
+               "No non-NA fish lengths available for the selected filters/years.")
         )
         
+        tagList(
+          h6("Note: adding this filter automatically removes observations of fish with NA length"),
+          sliderInput(ns("lengthSlider"), "Length (mm)",
+                      min = minLen, max = maxLen, value = c(minLen, maxLen), step = 1)
+        )
       })
       
       ####render mainpanel UI when the query button is clicked
@@ -319,12 +199,25 @@ sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits)
       # INPUTS NEED TO BE WRAPPED IN isolate() or else it will alwys render when an input is called
       
       output$mainPanelUI <- renderUI({
+        
+        
         #only run this block when this button is clicked
         input$queryButton
         #do NOT re-run this block just becuase the values changed; wait for input$queryButton
-        waterNameInputCheck <- isolate(isTruthy(input$waterNameSearch))
-        stationCodeInputCheck <- isolate(isTruthy(input$stationCodeSearch))
-        surveyIDInputCheck <- isolate(isTruthy(input$surveyIDSearch))
+        
+        anyFilterSelected <- isolate(
+          isTruthy(input$areaBioSearch) ||
+            isTruthy(input$SpConBioSearch) ||
+            isTruthy(input$waterNameSearch) ||
+            isTruthy(input$stationCodeSearch) ||
+            isTruthy(input$surveyIDSearch)
+        )
+        
+        if (!anyFilterSelected) {
+          return(p("Please select at least one Area Bio, Sp Con Bio, Water Name, Station Code, or Survey ID before rendering.", 
+                   style = "color: gray;"))
+        }
+
         lengthInputCheck <- isolate(all(is.numeric(input$lengthSlider)))
         
         #tracks which tab within each tabset is selected and ui renders to that tab after new data render
@@ -339,17 +232,19 @@ sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits)
                    style = "color: gray;"))
         }
         #check if waterNames or Station Code or survey ID inputs are valid, and return a message if not
-        if (!(waterNameInputCheck || stationCodeInputCheck || surveyIDInputCheck)) {
-          
-          return(p("Please select a Water Name, Station Code, or Survey ID before rendering.", 
-                   style = "color: gray;"))
-        }
+        # if (!(waterNameInputCheck || stationCodeInputCheck || surveyIDInputCheck)) {
+        #   
+        #   return(p("Please select a Water Name, Station Code, or Survey ID before rendering.", 
+        #            style = "color: gray;"))
+        # }
         #pretty much every time an input is called explicitly it should be wrapped in isolate() within this block to prevent UI render before input$querybutton is clicked
         if (isolate(input$lengthFilter) & !(lengthInputCheck)) {
           
           return(p("No data collected for selected year(s) or only NA lengths detected at this water. Please turn off length filter before rendering this data.",
                    style = "color: gray;"))
         }
+        
+        
         
         #if we make it this far, it's because all the previous conditions are met and we can successfully render the UI
         tagList(
@@ -434,75 +329,78 @@ sampleFData_Server <- function(id, sampleFDataAsTable, initialValues, rsdLimits)
 # data wrangling ----------------------------------------------------------
       
       sampleFDataList <- eventReactive(input$queryButton, {
-        #important so that data doesn't try to render before slider does
-        req(isTruthy(input$yearSlider))
-        #change value to false and it will stay this way if the inputs below aren't valid and a NULL df is returned
+        # 1. Always reset download button visibility FIRST
         downloadButtonVisible(FALSE)
-        #only run if one of these are true
-        #if all inputs are empty retun a NULL df; needed on return to help with download/report button logic
-        #these are all inputs/checks present for rendering MainPanelUI
-        if(!isTruthy(input$waterNameSearch) && !isTruthy(input$stationCodeSearch) && !isTruthy(input$surveyIDSearch)) return(NULL)
-        #if we make it past the return statement the data will be rendered, so update the reactive value
+        
+        # 2. Check all 5 filters (replaces the old 3-filter check completely)
+        if (!isTruthy(input$areaBioSearch) &&
+            !isTruthy(input$SpConBioSearch) &&
+            !isTruthy(input$waterNameSearch) &&
+            !isTruthy(input$stationCodeSearch) &&
+            !isTruthy(input$surveyIDSearch)) {
+          return(NULL)
+        }
+        
+        # 3. Wait for yearSlider to exist before indexing input$yearSlider[1]
+        req(isTruthy(input$yearSlider))
+        
+        # 4. Data will render—enable download button
         downloadButtonVisible(TRUE)
-
-        ##ERROR: Error in .transformer: `value` must be a string or scalar SQL, not the number 1. 
-        #caused because it's hard to dbplyr to translate R to sql with lists directly inside a filter for a remote database table
-        #making variables beforehand alllows us to to use them as "scalars" that it knows how to converrt to SQL values
+        
         yearMin <- as.integer(input$yearSlider[1])
         yearMax <- as.integer(input$yearSlider[2])
         waterNames <- input$waterNameSearch
         stationCodes <- input$stationCodeSearch
-        surveyIDs <- input$surveyIDSearch
+        surveyIDs <- as.numeric(input$surveyIDSearch) # VirtualSelect returns character strings!
         areaBios <- input$areaBioSearch
         spConBios <- input$SpConBioSearch
-        lengthMin <- as.integer(input$lengthSlider[1])
-        lengthMax <- as.integer(input$lengthSlider[2])
         
-        #filter data based on inputs
-        #allows it so query builds like a AND statement
+        # Keep querying sampleFDataAsTable (the full fish-level SQL table)
         samplFDataFiltered <- sampleFDataAsTable %>%
           filter(year(SampleDate) >= yearMin & year(SampleDate) <= yearMax)
         
-        if(isTruthy(waterNames)){
+        if (isTruthy(waterNames)) {
           samplFDataFiltered <- samplFDataFiltered %>%
-            filter(WaterName %in% waterNames) 
+            filter(WaterName %in% !!waterNames) 
         }
         
-        if(isTruthy(stationCodes)){
+        if (isTruthy(stationCodes)) {
           samplFDataFiltered <- samplFDataFiltered %>%
-            filter(StationCode %in% stationCodes) 
+            filter(StationCode %in% !!stationCodes) 
         }
         
-        if(isTruthy(surveyIDs)){
+        if (isTruthy(surveyIDs)) {
           samplFDataFiltered <- samplFDataFiltered %>%
-            filter(SurveyID %in% surveyIDs) 
+            filter(SurveyID %in% !!surveyIDs) 
         }
-          
-        if(isTruthy(areaBios)){
+        
+        if (isTruthy(areaBios)) {
           samplFDataFiltered <- samplFDataFiltered %>%
-            #!! bang bang operator tells it to evaluate this statement instead of looking for a column named areaBios; not sure if 100% needed but ok
             filter(AreaBio %in% !!areaBios)
         }
         
-        if(isTruthy(spConBios)) {
+        if (isTruthy(spConBios)) {
           samplFDataFiltered <- samplFDataFiltered %>%
             filter(SpConBio %in% !!spConBios)
         } 
-        #if checkbox clicked (aka true) and inputs are valid numeric use length filter slider
-        if(input$lengthFilter && all(is.numeric(input$lengthSlider))) {
+        
+        # Only extract lengthMin/lengthMax inside this block so it doesn't fail when lengthSlider is NULL
+        if (isTRUE(input$lengthFilter) && all(is.numeric(input$lengthSlider))) {
+          lengthMin <- as.integer(input$lengthSlider[1])
+          lengthMax <- as.integer(input$lengthSlider[2])
           samplFDataFiltered <- samplFDataFiltered %>%
             filter(Length_mm >= lengthMin & Length_mm <= lengthMax)
         } 
         
         finalFilteredData <- samplFDataFiltered %>%
-          #show_query() %>%
           collect()
-  
-        finalFilteredDataList <- list(
-          "sampleFRawDataToDisplay" = finalFilteredData 
-        )
-        return(finalFilteredDataList)
         
+        # Optional safety: hide download button if the SQL query returned 0 rows
+        if (nrow(finalFilteredData) == 0) {
+          downloadButtonVisible(FALSE)
+        }
+        
+        list("sampleFRawDataToDisplay" = finalFilteredData)
       })
       
       ##get just tables from group buttons

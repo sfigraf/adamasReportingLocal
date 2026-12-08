@@ -44,6 +44,16 @@ summarizedData_UI <- function(id, initialValues) {
   )
 }
 
+filter_summary_lookup <- function(df, filters, exclude = "") {
+  if (exclude != "AreaBio" && isTruthy(filters$AreaBio)) {
+    df <- df[df$AreaBio %in% filters$AreaBio, , drop = FALSE]
+  }
+  if (exclude != "WaterName" && isTruthy(filters$WaterName)) {
+    df <- df[df$WaterName %in% filters$WaterName, , drop = FALSE]
+  }
+  df
+}
+
 summarizedData_Server <- function(id, currentSummaryDataAsTable, initialValues) {
   moduleServer(
     id,
@@ -51,21 +61,22 @@ summarizedData_Server <- function(id, currentSummaryDataAsTable, initialValues) 
       ns <- session$ns
       
       downloadButtonVisible <- reactiveVal(FALSE)
-
-# UI Components -----------------------------------------------------------
-
+      summaryLookupDf <- initialValues$summaryLookupDf
+      
+      # Default full choice lists (use allBios if allBiosSummarizedData isn't separate in your UI)
+      defaultSummaryBios   <- initialValues$allBiosSummarizedData %||% initialValues$allBios
+      defaultSummaryWaters <- initialValues$allDistinctWatersSummarizedData
+      
+      # UI Components (Cross-Filtering / Cascading Logic) -----------------------
+      
       output$mainPanelUI <- renderUI({
-        #only run this block when this button is clicked
         input$queryButton
-        #do NOT re-run this block just becuase the values changed; wait for input$queryButton
-        #yearInputCheck <- isolate(input$yearSlider)
-        #if button hasn't been clicked at all yet, retun this message
+        
         if (input$queryButton == 0 || nrow(currentSummaryDataToDisplay()) == 0) {
-          return(p("Please select a valid area bio, Water Name, or year range and click 'Render'.", 
+          return(p("Please select a valid Area Bio, Water Name, or year range and click 'Render'.", 
                    style = "color: gray;"))
         }
-
-        #if we make it this far, it's becausse all the previosu conditions are met and we can successfully render the UI
+        
         tagList(
           box(
             withSpinner(DTOutput(ns("currentSummariesData")))
@@ -73,188 +84,113 @@ summarizedData_Server <- function(id, currentSummaryDataAsTable, initialValues) 
         )
       })
       
-      #update watername based on inputs
-      inputsToListen <- reactive({
+      # 1. Listen to both dropdowns with a light debounce
+      activeSummaryFilters <- reactive({
         list(
-          input$areaBioSearch
+          AreaBio   = input$areaBioSearch,
+          WaterName = input$waterNameSearch
         )
-      })
+      }) %>% debounce(150)
+      
+      # 2. Cache previous choices to prevent reactive ping-pong loops
+      prevChoices <- reactiveValues(
+        areaBioSearch   = as.character(defaultSummaryBios),
+        waterNameSearch = as.character(defaultSummaryWaters)
+      )
+      
 
-      observeEvent(inputsToListen(), {
+      # 3. Single observer updates both dropdowns AND the Year Slider together
+      observeEvent(activeSummaryFilters(), {
+        f <- activeSummaryFilters()
+        sync_virtual_dropdown(session, input, prevChoices, summaryLookupDf, f, "areaBioSearch",   "AreaBio",   defaultSummaryBios)
+        sync_virtual_dropdown(session, input, prevChoices, summaryLookupDf, f, "waterNameSearch", "WaterName", defaultSummaryWaters)
         
-        areaBios <- input$areaBioSearch
-        #build query incrementally
-        currentSummaryDataforWaterNames<- currentSummaryDataAsTable
-        
-        if(isTruthy(areaBios)){
-          if(isTruthy(areaBios)){
-            currentSummaryDataforWaterNames <- currentSummaryDataforWaterNames %>%
-              #!! bang bang operator tells it to evaluate this statement instead of looking for a column named areaBios; not sure if 100% needed but ok
-              filter(AreaBio %in% !!areaBios)
-            
-          }
-          ##freeze these input reactive values and ignore downstream observers (in this case, the Slider UI render) until they have completely finisheed
-          #this prevents slider from "re-rendering" once first for watername update and again for stationcode update
-          #could also try looking into debounce() to wait a few milliseconds for the reactives to settle
-          freezeReactiveValue(input, "waterNameSearch")
-          
-          #update waterNmaes based on bio selection
-          selectedWaterNames <- currentSummaryDataforWaterNames %>%
-            distinct(WaterName) %>%
-            #show_query() %>%
-            #collect() is when the query actually runs, just builds a query until then
-            #returns as df
-            collect() %>%
-            #just pulls out the one column
-            pull() %>%
-            as.character() %>%
-            sort()
-          #error: in as.vector: cannot coerce type 'environment' to vector of type 'character' solved by explicitly making it a character. 
-          #cleanChoices <- as.character(selectedWaterNames)
-          updateVirtualSelect(
-            session = session,
-            "waterNameSearch", 
-            choices = selectedWaterNames, 
-            selected = selectedWaterNames
-          )
-          
+        # Update Year Slider using the same shared filter_lookup_df()
+        if (any(vapply(f, isTruthy, logical(1)))) {
+          subDf      <- filter_lookup_df(summaryLookupDf, f)
+          validYears <- subDf$SampleYear[!is.na(subDf$SampleYear)]
         } else {
-          updateVirtualSelect(
-            session = session,
-            "waterNameSearch", 
-            choices = initialValues$allDistinctWatersSummarizedData
-          )
+          validYears <- initialValues$allYearsSummarizedData
+        }
+        
+        if (length(validYears) > 0) {
+          minYr  <- min(validYears)
+          maxYr  <- max(validYears)
+          currYr <- isolate(input$yearSlider)
+          valYr  <- if (isTruthy(currYr) && length(currYr) == 2) {
+            c(max(minYr, currYr[1]), min(maxYr, currYr[2]))
+          } else {
+            c(minYr, maxYr)
+          }
+          if (valYr[1] > valYr[2]) valYr <- c(minYr, maxYr)
+          
+          updateSliderInput(session, "yearSlider", min = minYr, max = maxYr, value = valYr)
         }
       }, ignoreInit = TRUE)
       
-      observeEvent(input$waterNameSearch, {
-
-        waterNames <- input$waterNameSearch
-        areaBios <- input$areaBioSearch
-        
-        #build query incrementally
-        currentSummaryDataForYears <- currentSummaryDataAsTable
-        
-        if(isTruthy(waterNames)){
-          if(isTruthy(waterNames)){
-            currentSummaryDataForYears <- currentSummaryDataForYears %>%
-              filter(WaterName %in% waterNames
-              )
-            
-          }
-          if(isTruthy(areaBios)){
-            currentSummaryDataForYears <- currentSummaryDataForYears %>%
-              #!! bang bang operator tells it to evaluate this statement instead of looking for a column named areaBios; not sure if 100% needed but ok
-              filter(AreaBio %in% !!areaBios)
-            
-          }
-          
-          #freezeReactiveValue(input, "yearSlider")
-          #freezeReactiveValue(input, "waterNameSearch")
-          
-          
-          #update waterNmaes based on bio selection
-          selectedYears <- currentSummaryDataForYears %>%
-            distinct(year(SampleDate)) %>%
-            #show_query() %>%
-            #collect() is when the query actually runs, just builds a query until then
-            #returns as df
-            collect() %>%
-            #just pulls out the one column
-            pull() 
-          #unname()
-          #error: in as.vector: cannot coerce type 'environment' to vector of type 'character' solved by explicitly making it a character. 
-          #cleanChoices <- as.character(selectedWaterNames)
-          updateSliderInput(
-            session = session,
-            "yearSlider", 
-            min = min(selectedYears, na.rm = TRUE),
-            max = max(selectedYears, na.rm = TRUE),  
-            value = c(min(selectedYears, na.rm = TRUE), max(selectedYears, na.rm = TRUE))
-          )
-          
-        } else {
-          
-          updateSliderInput(
-            session = session,
-            "yearSlider", 
-            min = min(initialValues$allYearsSummarizedData, na.rm = TRUE),
-            max = max(initialValues$allYearsSummarizedData, na.rm = TRUE),  
-            value = c(min(initialValues$allYearsSummarizedData, na.rm = TRUE), max(initialValues$allYearsSummarizedData, na.rm = TRUE))
-          )
-        }
-      }, ignoreInit = TRUE, ignoreNULL = FALSE) #ignoreNULL = FALSE means to react on an empty virtualSelect INput here
-# Data Wrangling ----------------------------------------------------------
-
+      # Data Wrangling ----------------------------------------------------------
       
-      currentSummaryDataToDisplay <- eventReactive(input$queryButton, ignoreNULL = TRUE,{
+      currentSummaryDataToDisplay <- eventReactive(input$queryButton, ignoreNULL = TRUE, {
+        req(isTruthy(input$yearSlider))
         
-        yearMin <- as.integer(input$yearSlider[1])
-        yearMax <- as.integer(input$yearSlider[2])
+        yearMin    <- as.integer(input$yearSlider[1])
+        yearMax    <- as.integer(input$yearSlider[2])
         waterNames <- input$waterNameSearch
-        areaBios <- input$areaBioSearch
+        areaBios   <- input$areaBioSearch
         
         currentSummaryDataToFilter <- currentSummaryDataAsTable %>%
           filter(year(SampleDate) >= yearMin & year(SampleDate) <= yearMax)
         
-        if(isTruthy(waterNames)){
+        if (isTruthy(waterNames)) {
           currentSummaryDataToFilter <- currentSummaryDataToFilter %>%
-            filter(WaterName %in% waterNames
-            )
+            filter(WaterName %in% !!waterNames)
         }
-
-        if(isTruthy(areaBios)){
+        
+        if (isTruthy(areaBios)) {
           currentSummaryDataToFilter <- currentSummaryDataToFilter %>%
-            #!! bang bang operator tells it to evaluate this statement instead of looking for a column named areaBios; not sure if 100% needed but ok
             filter(AreaBio %in% !!areaBios)
-
         }
+        
         finalFilteredData <- currentSummaryDataToFilter %>%
-          #show_query() %>%
-          collect() 
-        #columns in this db are "blobs" type which are found in DBs I guess. this converts them to character type and allows DT to display them
-        finalFilteredData1 <- finalFilteredData %>%
-          mutate(across(where(~inherits(., "blob")), 
-                        ~sapply(., function(x) paste(as.character(x), collapse = ""))))
-
-        return(finalFilteredData1)
+          collect() %>%
+          mutate(across(
+            where(~inherits(., "blob")), 
+            ~vapply(., function(x) paste(as.character(x), collapse = ""), character(1))
+          ))
+        
+        return(finalFilteredData)
       })
       
       observeEvent(input$queryButton, {
-        if(nrow(currentSummaryDataToDisplay()) > 0){
-          downloadButtonVisible(TRUE)
-        } else{
-          downloadButtonVisible(FALSE)
-        }
-        
+        downloadButtonVisible(nrow(currentSummaryDataToDisplay()) > 0)
       })
       
       output$currentSummariesData <- renderDT(server = TRUE, {
-        
-        datatable(currentSummaryDataToDisplay(),
-                  rownames = FALSE,
-                  extensions = c('Buttons'),
-                  #for slider filter instead of text input
-                  filter = 'top',
-                  options = list(
-                    pageLength = 10, info = TRUE, lengthMenu = list(c(10,25, 50, 100, 200), c("10", "25", "50","100","200")),
-                    dom = 'lfrtip', #had to add 'lowercase L' letter to display the page length again #errorin list: arg 5 is empty because I had a comma after the dom argument so it thought there was gonna be another argument input
-                    language = list(emptyTable = "Enter inputs and press Render Table")
-                  )
-        )  %>%
+        datatable(
+          currentSummaryDataToDisplay(),
+          rownames = FALSE,
+          extensions = c('Buttons'),
+          filter = 'top',
+          options = list(
+            pageLength = 10,
+            info = TRUE,
+            lengthMenu = list(c(10, 25, 50, 100, 200), c("10", "25", "50", "100", "200")),
+            dom = 'lfrtip',
+            language = list(emptyTable = "Enter inputs and press Render Table")
+          )
+        ) %>%
           formatStyle(
-            columns = 'Comments', # Name of the column to wrap
+            columns = 'Comments',
             `white-space` = 'nowrap'
           )
       })
-      #return data and reactive value saying that data is displayed; will always be true if query button is hit
+      
       return(
         list(
-          "data" = currentSummaryDataToDisplay, 
-          "displayButton"= downloadButtonVisible
+          "data"          = currentSummaryDataToDisplay, 
+          "displayButton" = downloadButtonVisible
         )
       )
-
     }
   )
 }
