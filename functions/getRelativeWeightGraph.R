@@ -4,8 +4,8 @@ getRelativeWeightGraph <- function(data, lengthOptions){
   
   plot <- data %>%
     plot_ly(
-      x = ~Wr, 
-      y = ~get(lengthOptions), 
+      x = ~get(lengthOptions), 
+      y = ~Wr, 
       color = ~CommonName,
       type = 'scatter', 
       mode = 'markers',
@@ -18,8 +18,8 @@ getRelativeWeightGraph <- function(data, lengthOptions){
     ) %>%
     layout(
       title = "Relative Weight Data",
-      xaxis = list(title = "Relative Weight (Wr)"),
-      yaxis = list(title = lengthOptions),
+      xaxis = list(title = lengthOptions),
+      yaxis = list(title = "Relative Weight (Wr)"),
       # Mimics theme_classic()
       plot_bgcolor = 'rgba(0,0,0,0)', #'white',
       xaxis = list(showline = TRUE, linewidth = 1, linecolor = 'black', mirror = TRUE),
